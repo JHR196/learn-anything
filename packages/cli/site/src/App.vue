@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import AppSidebar from './components/sidebar/AppSidebar.vue';
 import LoadingOverlay from './components/LoadingOverlay.vue';
 import SearchModal from './components/search/SearchModal.vue';
 import QuizModal from './components/quiz/QuizModal.vue';
+import ChatPanel from './components/chat/ChatPanel.vue';
 import { listenForChanges } from './composables/useTopicData';
 import { useFileNavigation } from './composables/useFileNavigation';
 import { useViewMode } from './composables/useViewMode';
@@ -15,6 +16,8 @@ import { useDarkMode } from './composables/useDarkMode';
 const route = useRoute();
 
 useDarkMode();
+
+const chatOpen = ref(false);
 
 const {
   selectedFilePath,
@@ -57,6 +60,12 @@ const { quizOpen, quizDeck, quizQueue, quizSessionKey, onQuizSelected, onQuizBat
 /* ------------------------------------------------------------------ */
 /*  SSE reload                                                          */
 /* ------------------------------------------------------------------ */
+
+const chatTopicName = computed(() => {
+  const slug = currentTopicSlug.value;
+  if (!slug) return '网络安全';
+  return slug === 'cybersecurity' ? '网络安全' : slug;
+});
 
 let stopReloadListener: (() => void) | null = null;
 
@@ -102,6 +111,18 @@ onUnmounted(() => {
     </Transition>
 
     <SearchModal :open="searchOpen" @close="searchOpen = false" @select="onSearchSelect" />
+
+    <ChatPanel
+      :open="chatOpen"
+      :topic-slug="currentTopicSlug ?? ''"
+      :topic-name="chatTopicName"
+      @close="chatOpen = false"
+    />
+
+    <button v-if="!chatOpen" class="chat-fab" title="打开学习教练" @click="chatOpen = true">
+      <span class="chat-fab-icon">💬</span>
+      <span class="chat-fab-text">学习教练</span>
+    </button>
 
     <QuizModal
       :key="quizSessionKey"

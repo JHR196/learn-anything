@@ -13,6 +13,8 @@ defineProps<{
   groupProgressText: string;
   currentGroupLabel: string;
   hasQueue: boolean;
+  conceptSlug?: string;
+  topicSlug?: string;
 }>();
 
 defineEmits<{
@@ -62,6 +64,8 @@ defineExpose({
       <QuizResults
         v-else-if="session.results.value && !hasQueue"
         :results="session.results.value"
+        :concept-slug="conceptSlug"
+        :topic-slug="topicSlug"
         @retry="$emit('retry')"
         @close="$emit('close')"
       />

@@ -32,7 +32,7 @@ export function render(state: StateV1): string {
   const total = allConcepts.length;
   const mastered = allConcepts.filter((c) => c.status === 'mastered').length;
   const pct = total > 0 ? Math.round((mastered / total) * 100) : 0;
-  lines.push(`> ${mastered}/${total} mastered · ${pct}% complete`);
+  lines.push(`> 已掌握 ${mastered}/${total} · 进度 ${pct}%`);
   lines.push('');
 
   // Domains → concepts → details

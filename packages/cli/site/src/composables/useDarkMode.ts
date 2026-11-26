@@ -1,19 +1,12 @@
-import { onMounted, onUnmounted } from 'vue';
+import { onMounted } from 'vue';
 
 export function useDarkMode() {
   function apply() {
     const stored = localStorage.getItem('learn-anything-theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const isDark = stored === 'dark' || (!stored && prefersDark);
+    // 未显式选择时默认深色：整页纯白长时间阅读刺眼
+    const isDark = stored ? stored === 'dark' : true;
     document.documentElement.classList.toggle('dark', isDark);
   }
 
-  onMounted(() => {
-    apply();
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', apply);
-  });
-
-  onUnmounted(() => {
-    window.matchMedia('(prefers-color-scheme: dark)').removeEventListener('change', apply);
-  });
+  onMounted(apply);
 }

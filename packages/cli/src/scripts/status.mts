@@ -480,7 +480,7 @@ function main(): void {
   }
 
   // Parse flags
-  let locale: Locale = 'en';
+  let locale: Locale = /^zh/i.test(process.env.LANG || process.env.LC_ALL || '') ? 'zh-CN' : 'en';
   let isAll = false;
   let dirArg: string | undefined;
 

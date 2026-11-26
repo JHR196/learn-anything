@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-/* global process, setInterval, clearInterval, setTimeout, clearTimeout, URL, Buffer */
+/* global process, setInterval, clearInterval, setTimeout, clearTimeout, URL, Buffer, fetch, TextDecoder */
 import { createServer } from 'node:http';
 import {
   readFileSync,
+  writeFileSync,
   existsSync,
   readdirSync,
   statSync,
@@ -10,6 +11,7 @@ import {
   openSync,
   readSync,
   closeSync,
+  mkdirSync,
 } from 'node:fs';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +32,450 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
+
+
+/* ------------------------------------------------------------------ */
+/*  LLM config (.learn/llm.env or LEARN_LLM_* env vars)                */
+/* ------------------------------------------------------------------ */
+
+const LLM_ENV_FILE = join(dirname(TOPICS_DIR), 'llm.env');
+
+function loadLlmConfig() {
+  const cfg = {
+    baseUrl: process.env.LEARN_LLM_BASE_URL || '',
+    apiKey: process.env.LEARN_LLM_API_KEY || '',
+    model: process.env.LEARN_LLM_MODEL || '',
+  };
+  if (existsSync(LLM_ENV_FILE)) {
+    try {
+      for (const line of readFileSync(LLM_ENV_FILE, 'utf-8').split('\n')) {
+        const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)$/);
+        if (!m) continue;
+        const key = m[1];
+        const val = m[2].trim();
+        if (key === 'LEARN_LLM_BASE_URL' && !cfg.baseUrl) cfg.baseUrl = val;
+        if (key === 'LEARN_LLM_API_KEY' && !cfg.apiKey) cfg.apiKey = val;
+        if (key === 'LEARN_LLM_MODEL' && !cfg.model) cfg.model = val;
+      }
+    } catch {
+      /* ignore malformed env file */
+    }
+  }
+  return cfg;
+}
+
+function buildExercisePrompt(ctx) {
+  const parts = [
+    '你是 Learn Anything 的练习设计器，为「网络安全」主题生成一道可动手的练习。',
+    '',
+    '只输出一个 JSON 对象，不要任何前置说明、不要 Markdown 代码围栏、不要注释。格式：',
+    '{"concept":"概念名","title":"练习标题","difficulty":"初级|中级|高级",',
+    ' "readme":"Markdown 正文：目标 / 背景 / 要求清单 / 提示 / 相关概念",',
+    ' "starter_filename":"starter.py","starter_code":"带 TODO 注释和自测入口的起始代码"}',
+    '',
+    '要求：',
+    '- readme 用简体中文；专有名词保留英文并解释。',
+    '- starter_code 必须能直接运行（不报语法错误），并把 TODO 标在需要学员填的地方。',
+    '- 练习要能在本机独立跑，不依赖真实目标；用本地文件、示例数据或 127.0.0.1 靶场。',
+    '- 代码里的字符串、注释可以用中文；函数名和变量名保持英文。',
+  ];
+  if (ctx && ctx.conceptName) parts.push('', `目标概念：${ctx.conceptName}`);
+  return parts.join('\n');
+}
+
+function buildSystemPrompt(ctx) {
+  const parts = [
+    '你是 Learn Anything 的中文学习教练，正在教学「网络安全」主题。',
+    '',
+    '输出规则：',
+    '- 叙述、解释、结论全部用简体中文；代码、命令、字段名、路径保持原样。',
+    '- 专有名词保留英文原形，但首次出现必须解释：写成「英文（中文全称：它是什么、用来干什么）」。',
+    '  不要只丢缩写。',
+    '- 用 Markdown 输出，可用小标题、表格、代码块、列表。',
+    '- 讲解结构：定位 → 核心机制 → 类比 → 代码/命令示例 → 常见误解 → 2 个检查问题 → 下一步建议。',
+    '- 不要寒暄，不要重复用户问题，直接给内容。',
+    '- 涉及攻击技术时按授权测试/靶场语境给出可操作细节。',
+  ];
+  if (ctx && ctx.topicName) parts.push('', `当前主题：${ctx.topicName}`);
+  if (ctx && ctx.conceptName) parts.push(`当前概念：${ctx.conceptName}`);
+  if (ctx && ctx.domainName) parts.push(`所属知识域：${ctx.domainName}`);
+  return parts.join('\n');
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  API: write (保存讲解笔记 / 更新学习进度)                            */
+/* ------------------------------------------------------------------ */
+
+function safeSegment(name) {
+  return String(name || '')
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .replace(/\.\./g, '-')
+    .trim()
+    .slice(0, 120);
+}
+
+function todayStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function readJsonBody(req, res) {
+  return new Promise((resolve) => {
+    let raw = '';
+    req
+      .on('data', (c) => {
+        raw += c;
+        if (raw.length > 4_000_000) {
+          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: '请求体过大' }));
+          req.destroy();
+          resolve(null);
+        }
+      })
+      .on('end', () => {
+        try {
+          resolve(JSON.parse(raw || '{}'));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'JSON 解析失败' }));
+          resolve(null);
+        }
+      })
+      .on('error', () => resolve(null));
+  });
+}
+
+async function handleWrite(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: '仅支持 POST' }));
+    return;
+  }
+
+  const payload = await readJsonBody(req, res);
+  if (!payload) return;
+
+  const topicSlug = safeSegment(payload.topicSlug);
+  const topicDir = join(TOPICS_DIR, topicSlug);
+  if (!topicSlug || !existsSync(topicDir)) {
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: `主题不存在: ${topicSlug}` }));
+    return;
+  }
+
+  const kind = payload.kind;
+
+  /* ---- 保存讲解会话为 markdown ---- */
+  if (kind === 'session') {
+    const domainSlug = safeSegment(payload.domainSlug || 'general');
+    const conceptName = safeSegment(payload.conceptName || '会话');
+    const content = String(payload.content || '');
+    if (!content.trim()) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: '内容为空' }));
+      return;
+    }
+    const dir = join(topicDir, 'sessions', domainSlug);
+    mkdirSync(dir, { recursive: true });
+    const fileName = `${conceptName}-${todayStamp()}.md`;
+    const filePath = join(dir, fileName);
+    writeFileSync(filePath, content, 'utf-8');
+    searchIndexCache = null;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        path: `/topics/${topicSlug}/sessions/${domainSlug}/${fileName}`,
+        file: filePath,
+      }),
+    );
+    return;
+  }
+
+  /* ---- 写入练习三件套 ---- */
+  if (kind === 'exercise') {
+    const conceptSlug = safeSegment(payload.conceptSlug || 'exercise');
+    const readme = String(payload.readme || '');
+    const starterName = safeSegment(payload.starterFilename || 'starter.py');
+    const starterCode = String(payload.starterCode || '');
+    if (!readme.trim() || !starterCode.trim()) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'readme 或 starterCode 为空' }));
+      return;
+    }
+    const dir = join(topicDir, 'exercises', conceptSlug);
+    mkdirSync(dir, { recursive: true });
+    const written = [];
+    const readmePath = join(dir, 'README.md');
+    writeFileSync(readmePath, readme, 'utf-8');
+    written.push(readmePath);
+    const starterPath = join(dir, starterName);
+    writeFileSync(starterPath, starterCode, 'utf-8');
+    written.push(starterPath);
+    searchIndexCache = null;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        dir,
+        files: written,
+        path: `/topics/${topicSlug}/exercises/${conceptSlug}/README.md`,
+      }),
+    );
+    return;
+  }
+
+  /* ---- 更新 state.json 里某个概念的进度 ---- */
+  if (kind === 'progress') {
+    const conceptSlug = safeSegment(payload.conceptSlug);
+    const statePath = join(topicDir, 'state.json');
+    if (!conceptSlug || !existsSync(statePath)) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: '概念或 state.json 不存在' }));
+      return;
+    }
+    let state;
+    try {
+      state = JSON.parse(readFileSync(statePath, 'utf-8'));
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'state.json 解析失败' }));
+      return;
+    }
+    let hit = null;
+    for (const d of state.domains || []) {
+      for (const c of d.concepts || []) {
+        if (c.slug === conceptSlug) {
+          hit = c;
+          break;
+        }
+      }
+      if (hit) break;
+    }
+    if (!hit) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: `概念不存在: ${conceptSlug}` }));
+      return;
+    }
+
+    const delta = payload.delta || {};
+    const before = { confidence: hit.confidence, practice_count: hit.practice_count, status: hit.status };
+    if (typeof delta.confidence === 'number') {
+      hit.confidence = Math.max(0, Math.min(1, Number((hit.confidence + delta.confidence).toFixed(2))));
+    }
+    if (typeof delta.practice_count === 'number') {
+      hit.practice_count = Math.max(0, hit.practice_count + delta.practice_count);
+    }
+    if (typeof delta.status === 'string') hit.status = delta.status;
+    if (delta.touch === 'practice') hit.last_practiced = todayStamp();
+    if (delta.touch === 'explain') hit.last_explained = todayStamp();
+
+    writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf-8');
+    searchIndexCache = null;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, concept: conceptSlug, before, after: {
+      confidence: hit.confidence, practice_count: hit.practice_count, status: hit.status } }));
+    return;
+  }
+
+  res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ error: `未知 kind: ${kind}` }));
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  API: 可选模型列表                                                   */
+/* ------------------------------------------------------------------ */
+
+const NON_CHAT =
+  /(embedding|rerank|tts|asr|ocr|image|livetranslate|realtime|wanx|audio|voice|video|character|speech|cosyvoice|paraformer|sambert|sensevoice)/i;
+
+let modelsCache = { at: 0, data: null };
+
+async function handleModels(req, res) {
+  const cfg = loadLlmConfig();
+  const fallback = {
+    current: cfg.model,
+    models: [cfg.model, 'deepseek-v4-pro', 'qwen3.8-max', 'kimi-k3.1-pro'].filter(Boolean),
+  };
+  if (!cfg.baseUrl || !cfg.apiKey) {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(fallback));
+    return;
+  }
+
+  if (modelsCache.data && Date.now() - modelsCache.at < 300_000) {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ...modelsCache.data, current: cfg.model }));
+    return;
+  }
+
+  try {
+    const upstream = await fetch(cfg.baseUrl.replace(/\/+$/, '') + '/models', {
+      headers: { Authorization: `Bearer ${cfg.apiKey}` },
+    });
+    if (!upstream.ok) throw new Error(`HTTP ${upstream.status}`);
+    const payload = await upstream.json();
+    const ids = (payload.data || [])
+      .map((m) => m && m.id)
+      .filter((id) => typeof id === 'string' && id && !NON_CHAT.test(id));
+    const unique = [...new Set(ids)].sort();
+    const data = { models: unique.length ? unique : fallback.models };
+    modelsCache = { at: Date.now(), data };
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ...data, current: cfg.model }));
+  } catch {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(fallback));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  API: chat proxy (SSE)                                              */
+/* ------------------------------------------------------------------ */
+
+async function handleChat(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: '仅支持 POST' }));
+    return;
+  }
+
+  const cfg = loadLlmConfig();
+  if (!cfg.baseUrl || !cfg.apiKey) {
+    res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        error:
+          '未配置模型。在 .learn/llm.env 写入 LEARN_LLM_BASE_URL、LEARN_LLM_API_KEY、LEARN_LLM_MODEL 后重启服务。',
+      }),
+    );
+    return;
+  }
+
+  let raw = '';
+  try {
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 2_000_000) {
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: '请求体过大' }));
+        return;
+      }
+    }
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: '读取请求失败' }));
+    return;
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(raw || '{}');
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'JSON 解析失败' }));
+    return;
+  }
+
+  const history = Array.isArray(payload.messages) ? payload.messages.slice(-20) : [];
+  const messages = history
+    .filter((m) => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant'))
+    .map((m) => ({ role: m.role, content: String(m.content).slice(0, 20000) }));
+  if (messages.length === 0) {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'messages 为空' }));
+    return;
+  }
+
+  const model = typeof payload.model === 'string' && payload.model ? payload.model : cfg.model;
+  const isExercise = payload.mode === 'exercise';
+  const body = JSON.stringify({
+    model,
+    stream: true,
+    // 练习模式要吐整段 readme + 代码，默认额度会截断
+    max_tokens: typeof payload.maxTokens === 'number' ? payload.maxTokens : isExercise ? 8000 : 4096,
+    messages: [
+      {
+        role: 'system',
+        content:
+          payload.mode === 'exercise'
+            ? buildExercisePrompt({ ...(payload.context || {}), conceptName: payload.conceptName })
+            : buildSystemPrompt(payload.context),
+      },
+      ...messages,
+    ],
+  });
+
+  let upstream;
+  try {
+    upstream = await fetch(cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`,
+      },
+      body,
+    });
+  } catch (err) {
+    res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: `上游不可达: ${String(err).slice(0, 200)}` }));
+    return;
+  }
+
+  if (!upstream.ok || !upstream.body) {
+    let detail = '';
+    try {
+      detail = (await upstream.text()).slice(0, 400);
+    } catch {
+      /* ignore */
+    }
+    res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: `上游 ${upstream.status}: ${detail}` }));
+    return;
+  }
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+
+  const decoder = new TextDecoder();
+  const reader = upstream.body.getReader();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(data);
+          const delta = parsed.choices?.[0]?.delta?.content;
+          if (typeof delta === 'string' && delta) {
+            res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+          }
+        } catch {
+          /* skip unparsable frame */
+        }
+      }
+    }
+  } catch (err) {
+    res.write(`data: ${JSON.stringify({ error: String(err).slice(0, 200) })}\n\n`);
+  }
+  res.write('data: [DONE]\n\n');
+  res.end();
+}
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -477,6 +923,21 @@ function handler(req, res) {
   const pathname = url.pathname;
 
   // API routes
+  if (pathname === '/api/write') {
+    void handleWrite(req, res);
+    return;
+  }
+
+  if (pathname === '/api/models') {
+    void handleModels(req, res);
+    return;
+  }
+
+  if (pathname === '/api/chat') {
+    void handleChat(req, res);
+    return;
+  }
+
   if (pathname === '/api/topics') {
     return json(res, buildTopicSummaries());
   }

@@ -1,6 +1,8 @@
 import type { I18nKey } from './en';
 
 const zhCN: Record<I18nKey, string> = {
+  'sidebar.topicList': '主题',
+  'topic.masteredShort': '已掌握',
   'dashboard.title': '学习仪表盘',
   'dashboard.noTopics': '暂无学习主题',
   'dashboard.startLearning': '运行 `learn-anything init` 开始你的第一个学习主题',

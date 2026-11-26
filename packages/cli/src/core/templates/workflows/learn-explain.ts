@@ -6,7 +6,22 @@ const SKILL_DESCRIPTION =
   'Recursively deep-dive into a concept. AI explains, identifies deeper sub-topics, and lets you choose your own depth direction.';
 
 const INSTRUCTIONS = `Always respond in the same language the user uses.
-If the user speaks Chinese, explain all concepts, examples, and guidance in Chinese.
+
+**语言规则（强制）**: 如果用户使用中文，则整份输出必须是纯中文——包括：
+- 会话文件的所有小节标题（定位、核心机制、类比、代码示例、常见误解、苏格拉底式提问、快速总结、下一步）
+- 表格表头、列表标签、状态词（把 in_progress / mastered / unexplored 显示为 进行中 / 已掌握 / 未探索）
+- 步骤名、提示语、结尾引导语
+- **专有名词保留英文，但每个都必须解释**：协议名（TLS、HTTP/2）、漏洞类型（XSS、SSRF、SQLi）、
+  工具名（nmap、ffuf）、缩写（CT、pDNS、CDN、WAF、ASN、JA3、EDR、OSINT）、字段与标识
+  （favicon hash、Cookie、Referer、SAN）保留英文原形，不要硬译，但**不能只丢英文缩写就走**。
+  首次出现时必须写成「英文（中文全称：它是什么、用来干什么）」，解释要说清机制或用途，
+  不能是同义反复（例如不能写「CT（证书透明度）」就结束，要写「CT（Certificate Transparency，
+  证书透明度）：CA 签发证书时必须把记录提交到公开只可追加的日志，任何人都能查，
+  使偷偷签发可被发现」）。同一个概念在文中第二次之后可以直接用英文。
+- 会话文件末尾必须有「术语表」小节，把本篇出现的所有英文专有名词列成表格：
+  | 英文 | 中文全称 | 一句话说明 |
+- 叙述、解释、判断、结论用中文；代码、命令、JSON 字段名、文件路径保持原样。
+禁止中英混排的小节标题，禁止直接用英文状态枚举值作为展示文案。
 
 ---
 
@@ -75,54 +90,54 @@ Match the language the user is learning in — don't force-translate.
 
 Session file format:
 \`\`\`markdown
-# [Concept Name] — Learning Session
+# [概念名] — 学习会话
 
-> **Date:** YYYY-MM-DD
-> **Topic:** [topic name]
-> **Path:** [domain → concept path from state.json]
-> **Level:** [beginner/intermediate/advanced]
+> **日期：** YYYY-MM-DD
+> **主题：** [topic name]
+> **路径：** [domain → concept path from state.json]
+> **难度：** [入门/进阶/深入]
 
 ---
 
-## Positioning
+## 定位
 
-[Write the one-sentence positioning — where this concept sits in the knowledge map]
+[用一句话说明这个概念在知识图谱里的位置]
 
-## Core Mechanism
+## 核心机制
 
-[Write the full "what and why" explanation in clear language, with all details. State complete, precise rules including all cases, conditions, and exceptions. For highly abstract concepts you MAY open with ONE plain-language sentence of orientation — orientation only, NOT a full analogy, never replacing or simplifying the rules.]
+[完整写出"是什么"和"为什么"，把所有情况、条件、例外都讲清楚。对于高度抽象的概念，可以用一句大白话开场作为引子——只是引子，不能替代或简化规则。]
 
-## Analogy
+## 类比
 
-[Write the real-world metaphor/analogy. Note any cases the analogy doesn't cover]
+[写出比喻，并明确指出这个比喻覆盖不到的情况]
 
-## Code Example
+## 代码示例
 
-> **📁 Source:** \`<file-path>:<line-range>\` — if this code references existing project source, verify it against the actual source and annotate the exact file path and line range here. Omit this line for original/illustrative code.
+> **📁 出处：** \`<file-path>:<line-range>\` — 如果代码引用了项目已有源码，先核对真实源码，再标注准确的文件路径与行号。原创示例代码则省略此行。
 
 \`\`\`[language]
-[Write the complete code example. When referencing existing project source, add \`// 📁 <file-path>:<line-range>\` as the first comment inside the code block.]
+[写出完整可运行的代码示例。若引用项目已有源码，在代码块首行加注释 \`// 📁 <file-path>:<line-range>\`。]
 \`\`\`
 
-[Include your walkthrough of the code — what each part does, referencing specific file locations where applicable]
+[逐段走读代码——每部分做什么，涉及具体文件时指到位置]
 
-## Common Misconceptions
+## 常见误解
 
-[Write the misconceptions you identified]
+[写出你识别出的常见误区，以及为什么它是错的]
 
-## Socratic Check
+## 苏格拉底式提问
 
-[Write the thinking questions you composed]
+[写出用于确认理解的问题；用户答不上来就直接给出答案]
 
 ---
 
-## Quick Summary
-- [Key point 1]
-- [Key point 2]
-- [Key point 3]
+## 快速总结
+- [要点 1]
+- [要点 2]
+- [要点 3]
 
-## Next Steps
-(Will be updated after the user chooses a sub-topic direction)
+## 下一步
+（等用户选定子方向后更新）
 \`\`\`
 
 **C) Echo the file content** verbatim to the conversation.

@@ -31,6 +31,8 @@ const en = {
   'lang.switch': '中文',
   'theme.switch': 'Toggle theme',
   'sidebar.topics': 'Topics',
+  'sidebar.topicList': 'Topics',
+  'topic.masteredShort': 'mastered',
   'sidebar.exercises': 'Exercises',
   'sidebar.quizzes': 'Quizzes',
   'sidebar.noNotes': 'No sessions',

@@ -22,10 +22,12 @@ const STORAGE_KEY = 'learn-anything-locale';
 const THEME_KEY = 'learn-anything-theme';
 
 function detectLocale(): Locale {
-  if (typeof localStorage === 'undefined') return 'en';
+  if (typeof localStorage === 'undefined') return 'zh-CN';
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored === 'zh-CN' || stored === 'en') return stored;
-  return 'en';
+  const nav = typeof navigator !== 'undefined' ? navigator.language || '' : '';
+  if (/^en/i.test(nav)) return 'en';
+  return 'zh-CN';
 }
 
 const locale = ref<Locale>(detectLocale());

@@ -1,16 +1,68 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue';
 import { useI18n } from '@/composables/useI18n';
 import type { QuizResults, QuizAnswer } from '@/components/quiz/types';
 import QuizResultsFooter from './QuizResultsFooter.vue';
 
 const props = defineProps<{
   results: QuizResults;
+  conceptSlug?: string;
+  topicSlug?: string;
   queueContext?: {
     currentGroup: number;
     totalGroups: number;
     isLast: boolean;
   };
 }>();
+
+const progressHint = ref('');
+
+/** 交卷后把成绩折算成进度，写回 state.json */
+async function reportProgress(): Promise<void> {
+  const slug = props.conceptSlug;
+  if (!slug) return;
+  const total = props.results.total ?? 0;
+  if (!total) return;
+  const ratio = (props.results.score ?? 0) / total;
+
+  let delta: Record<string, unknown>;
+  if (ratio >= 0.8) {
+    delta = { confidence: 0.12, practice_count: 1, status: 'in_progress', touch: 'practice' };
+  } else if (ratio >= 0.5) {
+    delta = { confidence: 0.05, practice_count: 1, status: 'needs_practice', touch: 'practice' };
+  } else {
+    delta = { confidence: 0, practice_count: 0, status: 'needs_practice' };
+  }
+
+  try {
+    const resp = await fetch('/api/write', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'progress',
+        topicSlug: props.topicSlug || 'cybersecurity',
+        conceptSlug: slug,
+        delta,
+      }),
+    });
+    const data = await resp.json();
+    if (resp.ok && data.ok) {
+      progressHint.value = `进度已更新：信心 ${data.before.confidence} → ${data.after.confidence} · 练习次数 ${data.before.practice_count} → ${data.after.practice_count}`;
+    } else {
+      progressHint.value = `进度未更新：${data.error ?? resp.status}`;
+    }
+  } catch (err) {
+    progressHint.value = `进度未更新：${String(err).slice(0, 100)}`;
+  }
+}
+
+watch(
+  () => props.results,
+  () => {
+    void reportProgress();
+  },
+  { immediate: true },
+);
 
 const emit = defineEmits<{
   retry: [];
@@ -37,6 +89,7 @@ function formatAnswer(answer: QuizAnswer): string {
         {{ t('quiz.complete') }}
       </p>
       <p class="text-4xl font-bold text-brand-2">{{ results.score }} / {{ results.total }}</p>
+      <p v-if="progressHint" class="text-xs mt-1 text-(--color-text-3)">{{ progressHint }}</p>
       <p class="mt-1 text-lg text-text-2">{{ results.percentage }}%</p>
     </div>
 

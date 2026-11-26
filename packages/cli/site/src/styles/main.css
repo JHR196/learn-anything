@@ -59,10 +59,10 @@
   --color-text-1-rgb: 60 60 67;
 
   /* --- Background hierarchy — VitePress style --- */
-  --color-bg: #ffffff;
-  --color-bg-alt: #f6f6f7;
-  --color-bg-soft: #f6f6f7;
-  --color-bg-elv: #ffffff;
+  --color-bg: #f7f6f4;
+  --color-bg-alt: #efeeeb;
+  --color-bg-soft: #f1f0ed;
+  --color-bg-elv: #fdfdfc;
 
   /* --- Borders / dividers — VitePress style --- */
   --color-border: #c2c2c4;
@@ -537,5 +537,49 @@ a:not([class]):hover {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+/* ------------------------------------------------------------------ */
+/*  内嵌学习教练：浮动入口                                              */
+/* ------------------------------------------------------------------ */
+
+.chat-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--color-brand-2);
+  box-shadow: 0 8px 22px rgb(217 78 52 / 0.34);
+  cursor: pointer;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.chat-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgb(217 78 52 / 0.42);
+}
+
+.chat-fab-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+
+@media (max-width: 640px) {
+  .chat-fab-text {
+    display: none;
+  }
+
+  .chat-fab {
+    padding: 12px;
   }
 }

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# 启动 learn-anything 仪表盘（学习数据在 /home/kali/dsh-work/learn-security/.learn）
+# 用法: ./serve.sh [端口]     默认 4180
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLI="/home/kali/dsh-work/learn-anything/packages/cli/bin/learn-anything.js"
+PORT="${1:-4180}"
+
+# 清掉旧实例：serve 会 fork 出 node serve.mjs 子进程，按端口和命令行两头清
+for pid in $(ss -ltnp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | cut -d= -f2-); do
+  kill -9 "$pid" 2>/dev/null || true
+done
+for pid in $(ps -eo pid,args | grep "[l]earn-anything.js serve" | awk '{print $1}'); do
+  kill -9 "$pid" 2>/dev/null || true
+done
+sleep 1
+for _ in 1 2 3 4 5; do
+  ss -ltn 2>/dev/null | grep -q ":$PORT " || break
+  sleep 1
+done
+
+cd "$PROJECT_DIR"
+setsid nohup node "$CLI" serve "$PROJECT_DIR" --port "$PORT" --no-open \
+  > /tmp/learn-serve.log 2>&1 < /dev/null &
+
+sleep 6
+if curl -sf -m 5 "http://127.0.0.1:${PORT}/api/topics" > /tmp/learn-topics.json; then
+  echo "仪表盘已就绪: http://localhost:${PORT}"
+  echo "已加载主题:"
+  python3 -c "
+import json
+for t in json.load(open('/tmp/learn-topics.json')):
+    print(f\"  - {t['name']} ({t['slug']}): {t['domainCount']} 域 / {t['totalConcepts']} 概念 / 掌握 {t['masteredCount']}\")
+" 2>/dev/null || cat /tmp/learn-topics.json
+else
+  echo "启动失败，日志:"; tail -20 /tmp/learn-serve.log; exit 1
+fi
