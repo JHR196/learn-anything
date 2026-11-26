@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,7 +11,7 @@ import type { StateV1 } from '../../src/scripts/utils.mts';
 /* ------------------------------------------------------------------ */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const tmpRoot = resolve(__dirname, '__tmp_init_sessions__');
+let tmpRoot: string;
 
 interface Domain {
   name: string;
@@ -63,8 +63,7 @@ function makeDomain(name: string, slug: string, conceptCount = 1): Domain {
 
 describe('initSessions()', () => {
   beforeEach(() => {
-    rmSync(tmpRoot, { recursive: true, force: true });
-    mkdirSync(tmpRoot, { recursive: true });
+    tmpRoot = mkdtempSync(join(__dirname, '__tmp_init_sessions__-'));
   });
 
   afterEach(() => {
@@ -126,13 +125,10 @@ describe('initSessions()', () => {
 
     const state = makeState('Partial', [makeDomain('X', 'x'), makeDomain('Y', 'y')]);
 
-    // First run creates both
-    expect(initSessions(topicDir, state)).toBe(2);
+    // Simulate a previous run that created only one domain directory.
+    mkdirSync(join(topicDir, 'sessions', 'x'), { recursive: true });
 
-    // Manually remove one
-    rmSync(join(topicDir, 'sessions', 'y'), { recursive: true });
-
-    // Re-run should only recreate 'y'
+    // Re-run should only create 'y'.
     expect(initSessions(topicDir, state)).toBe(1);
   });
 

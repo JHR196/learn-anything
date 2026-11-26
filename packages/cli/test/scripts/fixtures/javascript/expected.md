@@ -1,6 +1,6 @@
 # javascript
 
-> 0/34 mastered · 0% complete
+> 已掌握 0/34 · 进度 0%
 
 ## 语言基础
 

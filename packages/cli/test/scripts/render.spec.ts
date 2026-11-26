@@ -17,7 +17,7 @@ function loadFixture(name: string): any {
 }
 
 function loadExpected(name: string): string {
-  return readFileSync(resolve(fixtureDir, name), 'utf-8');
+  return readFileSync(resolve(fixtureDir, name), 'utf-8').replace(/\r\n/g, '\n');
 }
 
 /* ------------------------------------------------------------------ */
@@ -129,14 +129,14 @@ describe('render()', () => {
         concepts: [c('A', 'unexplored'), c('B', 'in_progress'), c('C', 'needs_practice')],
       },
     ]);
-    expect(render(state)).toContain('> 0/3 mastered · 0% complete');
+    expect(render(state)).toContain('> 已掌握 0/3 · 进度 0%');
   });
 
   it('100% when all mastered', () => {
     const state = s('Done', [
       { name: 'Topic', slug: 'topic', concepts: [c('A', 'mastered'), c('B', 'mastered')] },
     ]);
-    expect(render(state)).toContain('> 2/2 mastered · 100% complete');
+    expect(render(state)).toContain('> 已掌握 2/2 · 进度 100%');
   });
 
   it('rounding percentage', () => {
@@ -147,7 +147,7 @@ describe('render()', () => {
         concepts: [c('A', 'mastered'), c('B', 'unexplored'), c('C', 'unexplored')],
       },
     ]);
-    expect(render(state)).toContain('> 1/3 mastered · 33% complete');
+    expect(render(state)).toContain('> 已掌握 1/3 · 进度 33%');
   });
 
   it('output always ends with exactly one newline', () => {

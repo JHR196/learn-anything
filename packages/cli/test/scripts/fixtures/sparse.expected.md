@@ -1,6 +1,6 @@
 # Sparse
 
-> 1/1 mastered · 100% complete
+> 已掌握 1/1 · 进度 100%
 
 ## Empty Domain
 

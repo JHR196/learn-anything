@@ -1,6 +1,6 @@
 # Special Chars
 
-> 0/1 mastered · 0% complete
+> 已掌握 0/1 · 进度 0%
 
 ## Memory (堆/栈)
 

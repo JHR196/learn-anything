@@ -1,3 +1,3 @@
 # Empty
 
-> 0/0 mastered · 0% complete
+> 已掌握 0/0 · 进度 0%

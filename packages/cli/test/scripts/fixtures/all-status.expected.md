@@ -1,6 +1,6 @@
 # All Status
 
-> 1/4 mastered · 25% complete
+> 已掌握 1/4 · 进度 25%
 
 ## Domain
 
