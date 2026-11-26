@@ -13,7 +13,7 @@
  *
  * Usage: node scripts/bundle-site.mjs
  */
-import { cpSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
@@ -23,6 +23,18 @@ const packageDir = join(__dirname, '..');
 const siteDir = join(packageDir, 'site');
 const distDir = join(siteDir, 'dist');
 const outputDir = join(packageDir, 'site-dist');
+
+// Copy generated files with standard reads/writes for Windows filesystems
+// where Node's native file copy can terminate the build process.
+function copyBuildFiles(source, destination) {
+  mkdirSync(destination, { recursive: true });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name);
+    const to = join(destination, entry.name);
+    if (entry.isDirectory()) copyBuildFiles(from, to);
+    else if (entry.isFile()) writeFileSync(to, readFileSync(from));
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /*  Main (only when run as script, not on import)                      */
@@ -39,13 +51,13 @@ if (isMain) {
 
   // Copy dist/ contents
   console.log('[bundle-site] Copying dist/ -> site-dist/');
-  cpSync(distDir, outputDir, { recursive: true });
+  copyBuildFiles(distDir, outputDir);
 
   // Copy serve.mjs
   const serveSrc = join(siteDir, 'serve.mjs');
   const serveDest = join(outputDir, 'serve.mjs');
   if (existsSync(serveSrc)) {
-    cpSync(serveSrc, serveDest);
+    writeFileSync(serveDest, readFileSync(serveSrc));
   }
 
   // Write .gitignore
